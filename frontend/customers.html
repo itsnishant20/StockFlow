@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Customers — StockFlow</title>
+  <link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+  <div id="app"></div>
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/app.js"></script>
+  <script>
+    const U = SFUI;
+    if (!U.requireAuth()) throw 0;
+    U.mountLayout('customers');
+    const c = U.content();
+    const state = { page: 0, search: '', activeOnly: false };
+    const canEdit = (SF.user().roles || []).some(r => ['ADMIN','MANAGER'].includes(r));
+    const ENDPOINT = '/customers';
+
+    async function load() {
+      const params = new URLSearchParams({ page: state.page, size: 15 });
+      if (state.search) params.set('search', state.search);
+      params.set('activeOnly', state.activeOnly);
+      try {
+        const res = await SF.get(ENDPOINT + '?' + params);
+        const rows = res.content.map(x => `<tr>
+          <td><strong>${U.escapeHtml(x.code)}</strong></td>
+          <td>${U.escapeHtml(x.name)}</td>
+          <td>${U.escapeHtml(x.contactName || '—')}</td>
+          <td>${U.escapeHtml(x.email || '—')}</td>
+          <td>${U.escapeHtml(x.phone || '—')}</td>
+          <td>${x.active ? U.badge('ACTIVE') : U.badge('INACTIVE')}</td>
+          ${canEdit ? `<td class="flex">
+            <button class="btn btn-sm btn-secondary" onclick="editParty(${x.id})">Edit</button>
+            <button class="btn btn-sm btn-danger" onclick="delParty(${x.id})">Delete</button>
+          </td>` : ''}
+        </tr>`);
+        c.innerHTML = `
+          <div class="toolbar">
+            <input id="f-search" placeholder="Search code, name, email…" value="${U.escapeHtml(state.search)}">
+            <label class="flex"><input type="checkbox" id="f-active" ${state.activeOnly?'checked':''}> Active only</label>
+            <button class="btn btn-primary" id="btn-search">Search</button>
+            ${canEdit ? '<span class="spacer"></span><button class="btn btn-secondary" id="btn-new">+ New Customer</button>' : ''}
+          </div>
+          ${U.table(['Code','Name','Contact','Email','Phone','Status',canEdit?'Actions':''], rows)}
+          <div id="pager"></div>`;
+        document.getElementById('btn-search').onclick = () => {
+          state.search = document.getElementById('f-search').value;
+          state.activeOnly = document.getElementById('f-active').checked;
+          state.page = 0; load();
+        };
+        document.getElementById('f-search').onkeydown = e => { if (e.key==='Enter') document.getElementById('btn-search').click(); };
+        const pg = document.getElementById('pager');
+        pg.innerHTML = U.pager(res, p => { state.page = p; load(); });
+        U.bindPager(pg, res, p => { state.page = p; load(); });
+        const bn = document.getElementById('btn-new');
+        if (bn) bn.onclick = () => partyForm(null);
+      } catch (e) { c.innerHTML = `<div class="error-box">${U.escapeHtml(e.message)}</div>`; }
+    }
+
+    function partyForm(x) {
+      const f = x || { code:'', name:'', contactName:'', email:'', phone:'', address:'', active:true };
+      const m = U.modal(x ? 'Edit Customer' : 'New Customer', `
+        <div class="form-grid">
+          ${U.field('Code *', U.input('code', f.code, 'required maxlength="30"'))}
+          ${U.field('Name *', U.input('name', f.name, 'required maxlength="150"'))}
+          ${U.field('Contact Name', U.input('contactName', f.contactName, 'maxlength="120"'))}
+          ${U.field('Email', U.input('email', f.email, 'type="email" maxlength="120"'))}
+          ${U.field('Phone', U.input('phone', f.phone, 'maxlength="30"'))}
+          ${U.field('Status', U.select('active', [['true','Active'],['false','Inactive']], String(f.active)))}
+          ${U.field('Address', U.input('address', f.address, 'maxlength="300"'), true)}
+        </div>`, async (overlay) => {
+        const fd = new FormData(overlay.querySelector('.modal-body'));
+        const body = {
+          code: fd.get('code'), name: fd.get('name'), contactName: fd.get('contactName') || null,
+          email: fd.get('email') || null, phone: fd.get('phone') || null,
+          address: fd.get('address') || null, active: fd.get('active') === 'true'
+        };
+        if (x) await SF.put(ENDPOINT + '/' + x.id, body); else await SF.post(ENDPOINT, body);
+        m.close(); U.toast('Saved', 'success'); load();
+      });
+    }
+
+    window.editParty = async (id) => { partyForm(await SF.get(ENDPOINT + '/' + id)); };
+    window.delParty = async (id) => {
+      if (await U.confirm('Deactivate this customer?')) {
+        await SF.del(ENDPOINT + '/' + id); U.toast('Deactivated', 'success'); load();
+      }
+    };
+    load();
+  </script>
+</body>
+</html>

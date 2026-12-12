@@ -1,0 +1,35 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  application:
+    name: stockflow
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/stockflow_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+    username: ${DB_USERNAME:${DB_USER:root}}
+    password: ${DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  jpa:
+    hibernate:
+      ddl-auto: ${DDL_AUTO:update}
+    open-in-view: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MySQLDialect
+        format_sql: false
+  jackson:
+    default-property-inclusion: non_null
+
+app:
+  admin:
+    initial-password: ${ADMIN_INITIAL_PASSWORD:}
+  jwt:
+    secret: ${JWT_SECRET:change-me-to-a-long-random-secret-key-at-least-256-bits-long-please}
+    expiration-ms: ${JWT_EXPIRATION_MS:86400000}
+  cors:
+    allowed-origins: ${CORS_ORIGINS:http://localhost:5500,http://127.0.0.1:5500,http://localhost:3000}
+
+logging:
+  level:
+    com.stockflow: INFO
+    org.springframework.security: WARN

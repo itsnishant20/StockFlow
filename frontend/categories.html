@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Categories — StockFlow</title>
+  <link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+  <div id="app"></div>
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/app.js"></script>
+  <script>
+    const U = SFUI;
+    if (!U.requireAuth()) throw 0;
+    U.mountLayout('categories');
+    const c = U.content();
+    const canEdit = (SF.user().roles || []).some(r => ['ADMIN','MANAGER'].includes(r));
+
+    async function load() {
+      try {
+        const list = await SF.get('/categories');
+        const rows = list.map(x => `<tr>
+          <td><strong>${U.escapeHtml(x.name)}</strong></td>
+          <td>${U.escapeHtml(x.description || '—')}</td>
+          <td>${x.active ? U.badge('ACTIVE') : U.badge('INACTIVE')}</td>
+          ${canEdit ? `<td class="flex">
+            <button class="btn btn-sm btn-secondary" onclick="editCat(${x.id})">Edit</button>
+            <button class="btn btn-sm btn-danger" onclick="delCat(${x.id})">Delete</button>
+          </td>` : ''}
+        </tr>`);
+        c.innerHTML = `
+          <div class="card">
+            <div class="toolbar">
+              <h3 style="margin:0">Product Categories</h3>
+              ${canEdit ? '<span class="spacer"></span><button class="btn btn-primary" id="btn-new">+ New Category</button>' : ''}
+            </div>
+            ${U.table(['Name','Description','Status',canEdit?'Actions':''], rows)}
+          </div>`;
+        const bn = document.getElementById('btn-new');
+        if (bn) bn.onclick = () => catForm(null);
+      } catch (e) { c.innerHTML = `<div class="error-box">${U.escapeHtml(e.message)}</div>`; }
+    }
+
+    function catForm(x) {
+      const f = x || { name:'', description:'', active:true };
+      const m = U.modal(x ? 'Edit Category' : 'New Category', `
+        <div class="form-grid">
+          ${U.field('Name *', U.input('name', f.name, 'required maxlength="100"'))}
+          ${U.field('Status', U.select('active', [['true','Active'],['false','Inactive']], String(f.active)))}
+          ${U.field('Description', U.textarea('description', f.description || ''), true)}
+        </div>`, async (overlay) => {
+        const fd = new FormData(overlay.querySelector('.modal-body'));
+        const body = { name: fd.get('name'), description: fd.get('description') || null, active: fd.get('active') === 'true' };
+        if (x) await SF.put('/categories/' + x.id, body); else await SF.post('/categories', body);
+        m.close(); U.toast('Saved', 'success'); load();
+      });
+    }
+
+    window.editCat = async (id) => catForm((await SF.get('/categories')).find(x => x.id === id));
+    window.delCat = async (id) => {
+      if (await U.confirm('Deactivate this category?')) {
+        await SF.del('/categories/' + id); U.toast('Deactivated', 'success'); load();
+      }
+    };
+    load();
+  </script>
+</body>
+</html>

@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Users — StockFlow</title>
+  <link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+  <div id="app"></div>
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/app.js"></script>
+  <script>
+    const U = SFUI;
+    if (!U.requireAuth()) throw 0;
+    U.mountLayout('users');
+    const c = U.content();
+    const state = { page: 0 };
+    const me = SF.user();
+    const isAdmin = (me.roles || []).includes('ADMIN');
+    const ROLES = ['ADMIN','MANAGER','STAFF'];
+
+    async function load() {
+      try {
+        const res = await SF.get(`/users?page=${state.page}&size=20`);
+        const rows = res.content.map(u => `<tr>
+          <td><strong>${U.escapeHtml(u.username)}</strong></td>
+          <td>${U.escapeHtml(u.firstName + ' ' + u.lastName)}</td>
+          <td>${U.escapeHtml(u.email)}</td>
+          <td>${(u.roles||[]).map(r => U.badge(r)).join(' ')}</td>
+          <td>${u.active ? U.badge('ACTIVE') : U.badge('INACTIVE')}</td>
+          ${isAdmin ? `<td class="flex">
+            <button class="btn btn-sm btn-secondary" onclick="editUser(${u.id})">Edit</button>
+            <button class="btn btn-sm btn-danger" onclick="delUser(${u.id})">Disable</button>
+          </td>` : ''}
+        </tr>`);
+        c.innerHTML = `
+          <div class="toolbar">
+            <h3 style="margin:0">User Management</h3>
+            ${isAdmin ? '<span class="spacer"></span><button class="btn btn-primary" id="btn-new">+ New User</button>' : ''}
+          </div>
+          ${U.table(['Username','Name','Email','Roles','Status',isAdmin?'Actions':''], rows)}
+          <div id="pager"></div>
+          <div class="card mt"><h3>Change my password</h3>
+            <div class="form-grid" style="max-width:480px">
+              ${U.field('Current password', U.input('cur','', 'type="password" required'))}
+              ${U.field('New password (min 8)', U.input('new','', 'type="password" minlength="8" required'))}
+              <div class="field-full"><button class="btn btn-primary" id="btn-pw">Update password</button></div>
+            </div>
+          </div>`;
+        const bn = document.getElementById('btn-new');
+        if (bn) bn.onclick = () => userForm(null);
+        document.getElementById('btn-pw').onclick = async () => {
+          const fd = new FormData(document.querySelector('.form-grid'));
+          try {
+            await SF.post('/users/me/password', { currentPassword: fd.get('cur'), newPassword: fd.get('new') });
+            U.toast('Password updated', 'success');
+          } catch (e) { U.toast(e.message, 'error'); }
+        };
+        const pg = document.getElementById('pager');
+        pg.innerHTML = U.pager(res, p => { state.page = p; load(); });
+        U.bindPager(pg, res, p => { state.page = p; load(); });
+      } catch (e) { c.innerHTML = `<div class="error-box">${U.escapeHtml(e.message)}</div>`; }
+    }
+
+    function userForm(u) {
+      const f = u || { username:'', email:'', firstName:'', lastName:'', roles:[], active:true };
+      const roleBoxes = ROLES.map(r =>
+        `<label class="flex" style="gap:6px"><input type="checkbox" name="role" value="${r}" ${(f.roles||[]).includes(r)?'checked':''}> ${r}</label>`).join('');
+      const m = U.modal(u ? 'Edit User' : 'New User', `
+        <div class="form-grid">
+          ${U.field('Username *', U.input('username', f.username, 'required maxlength="60"'))}
+          ${U.field('Email *', U.input('email', f.email, 'type="email" required maxlength="120"'))}
+          ${U.field('First name *', U.input('firstName', f.firstName, 'required maxlength="60"'))}
+          ${U.field('Last name *', U.input('lastName', f.lastName, 'required maxlength="60"'))}
+          ${u ? '' : U.field('Password * (min 8)', U.input('password', '', 'type="password" minlength="8" required'))}
+          ${U.field('Roles', `<div class="flex" style="gap:16px">${roleBoxes}</div>`)}
+          ${U.field('Active', U.select('active', [['true','Active'],['false','Inactive']], String(f.active)))}
+        </div>`, async (overlay) => {
+        const fd = new FormData(overlay.querySelector('.modal-body'));
+        const body = {
+          username: fd.get('username'), email: fd.get('email'),
+          firstName: fd.get('firstName'), lastName: fd.get('lastName'),
+          roleNames: fd.getAll('role'), active: fd.get('active') === 'true'
+        };
+        const pwd = fd.get('password');
+        if (pwd) body.password = pwd;
+        if (u) await SF.put('/users/' + u.id, body); else await SF.post('/users', body);
+        m.close(); U.toast('Saved', 'success'); load();
+      });
+    }
+
+    window.editUser = async (id) => userForm(await SF.get('/users/' + id));
+    window.delUser = async (id) => {
+      if (await U.confirm('Disable this user? They will no longer be able to log in.')) {
+        await SF.del('/users/' + id); U.toast('User disabled', 'success'); load();
+      }
+    };
+    load();
+  </script>
+</body>
+</html>

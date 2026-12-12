@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Products — StockFlow</title>
+  <link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+  <div id="app"></div>
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/app.js"></script>
+  <script>
+    const U = SFUI;
+    if (!U.requireAuth()) throw 0;
+    U.mountLayout('products');
+    const c = U.content();
+    const state = { page: 0, search: '', cat: '', activeOnly: true };
+    let categories = [];
+    const canEdit = (SF.user().roles || []).some(r => ['ADMIN','MANAGER'].includes(r));
+
+    async function loadCategories() { categories = await SF.get('/categories'); }
+
+    async function load() {
+      const params = new URLSearchParams({ page: state.page, size: 15 });
+      if (state.search) params.set('search', state.search);
+      if (state.cat) params.set('categoryId', state.cat);
+      params.set('activeOnly', state.activeOnly);
+      try {
+        const res = await SF.get('/products?' + params);
+        const rows = res.content.map(p => `<tr>
+          <td><strong>${U.escapeHtml(p.sku)}</strong></td>
+          <td>${U.escapeHtml(p.name)}</td>
+          <td>${U.escapeHtml(p.categoryName)}</td>
+          <td class="num">${U.fmtMoney(p.unitPrice)}</td>
+          <td class="num">${p.reorderLevel}</td>
+          <td>${p.active ? U.badge('ACTIVE') : U.badge('INACTIVE')}</td>
+          ${canEdit ? `<td class="flex">
+            <button class="btn btn-sm btn-secondary" onclick="editProduct(${p.id})">Edit</button>
+            <button class="btn btn-sm btn-danger" onclick="delProduct(${p.id})">Delete</button>
+          </td>` : ''}
+        </tr>`);
+        c.innerHTML = `
+          <div class="toolbar">
+            <input id="f-search" placeholder="Search SKU, name, category…" value="${U.escapeHtml(state.search)}">
+            <select id="f-cat"><option value="">All categories</option>
+              ${categories.map(x => `<option value="${x.id}" ${String(x.id)===state.cat?'selected':''}>${U.escapeHtml(x.name)}</option>`).join('')}
+            </select>
+            <label class="flex"><input type="checkbox" id="f-active" ${state.activeOnly ? 'checked' : ''}> Active only</label>
+            <button class="btn btn-primary" id="btn-search">Search</button>
+            ${canEdit ? '<span class="spacer"></span><button class="btn btn-secondary" id="btn-new">+ New Product</button>' : ''}
+          </div>
+          ${U.table(['SKU','Name','Category','Price','Reorder','Status',canEdit?'Actions':''], rows)}
+          <div id="pager"></div>`;
+        document.getElementById('btn-search').onclick = () => {
+          state.search = document.getElementById('f-search').value;
+          state.cat = document.getElementById('f-cat').value;
+          state.activeOnly = document.getElementById('f-active').checked;
+          state.page = 0; load();
+        };
+        document.getElementById('f-search').onkeydown = e => {
+          if (e.key === 'Enter') document.getElementById('btn-search').click();
+        };
+        const pg = document.getElementById('pager');
+        pg.innerHTML = U.pager(res, p => { state.page = p; load(); });
+        U.bindPager(pg, res, p => { state.page = p; load(); });
+        const bn = document.getElementById('btn-new');
+        if (bn) bn.onclick = () => productForm(null);
+      } catch (e) {
+        c.innerHTML = `<div class="error-box">${U.escapeHtml(e.message)}</div>`;
+      }
+    }
+
+    function productForm(p) {
+      const isNew = !p;
+      const f = p || { sku:'', name:'', description:'', categoryId:'', unitPrice:'', costPrice:'', reorderLevel:10, unit:'pcs', active:true };
+      const m = U.modal(isNew ? 'New Product' : 'Edit Product ' + f.sku, `
+        <div class="form-grid">
+          ${U.field('SKU *', U.input('sku', f.sku, 'required maxlength="50"'))}
+          ${U.field('Name *', U.input('name', f.name, 'required maxlength="200"'))}
+          ${U.field('Category *', U.select('categoryId', categories.map(x=>[x.id,x.name]), f.categoryId || ''))}
+          ${U.field('Unit', U.input('unit', f.unit, 'maxlength="20"'))}
+          ${U.field('Unit Price *', U.input('unitPrice', f.unitPrice, 'type="number" step="0.01" min="0" required'))}
+          ${U.field('Cost Price', U.input('costPrice', f.costPrice ?? '', 'type="number" step="0.01" min="0"'))}
+          ${U.field('Reorder Level', U.input('reorderLevel', f.reorderLevel, 'type="number" min="0"'))}
+          ${U.field('Status', U.select('active', [['true','Active'],['false','Inactive']], String(f.active ?? true)))}
+          ${U.field('Description', U.textarea('description', f.description || '', 2), true)}
+        </div>`, async (overlay) => {
+        const fd = new FormData(overlay.querySelector('.modal-body'));
+        const body = {
+          sku: fd.get('sku'), name: fd.get('name'),
+          description: fd.get('description') || null,
+          categoryId: parseInt(fd.get('categoryId'), 10),
+          unitPrice: parseFloat(fd.get('unitPrice')),
+          costPrice: fd.get('costPrice') === '' ? null : parseFloat(fd.get('costPrice')),
+          reorderLevel: parseInt(fd.get('reorderLevel') || '10', 10),
+          unit: fd.get('unit') || 'pcs',
+          active: fd.get('active') === 'true',
+        };
+        if (isNew) await SF.post('/products', body); else await SF.put('/products/' + p.id, body);
+        m.close(); U.toast(isNew ? 'Product created' : 'Product updated', 'success'); load();
+      });
+    }
+
+    window.editProduct = async (id) => { productForm(await SF.get('/products/' + id)); };
+    window.delProduct = async (id) => {
+      if (await U.confirm('Deactivate this product?')) {
+        await SF.del('/products/' + id);
+        U.toast('Product deactivated', 'success'); load();
+      }
+    };
+
+    loadCategories().then(load);
+  </script>
+</body>
+</html>

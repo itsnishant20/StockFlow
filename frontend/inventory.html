@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Inventory — StockFlow</title>
+  <link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+  <div id="app"></div>
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/app.js"></script>
+  <script>
+    const U = SFUI;
+    if (!U.requireAuth()) throw 0;
+    U.mountLayout('inventory');
+    const c = U.content();
+    const state = { tab: 'stock', page: 0 };
+    const canEdit = (SF.user().roles || []).some(r => ['ADMIN','MANAGER'].includes(r));
+    let warehouses = [];
+
+    async function loadMeta() { warehouses = await SF.get('/warehouses'); }
+
+    function shell() {
+      return `
+        <div class="toolbar">
+          <div class="flex">
+            <button class="btn ${state.tab==='stock'?'btn-primary':'btn-secondary'}" id="tab-stock">Stock Levels</button>
+            <button class="btn ${state.tab==='movements'?'btn-primary':'btn-secondary'}" id="tab-mov">Movements</button>
+          </div>
+          <span class="spacer"></span>
+          ${canEdit ? '<button class="btn btn-secondary" id="btn-transfer">⇄ Transfer</button><button class="btn btn-primary" id="btn-adjust">Adjust Stock</button>' : ''}
+        </div>
+        <div id="body"></div>`;
+    }
+
+    async function loadStock() {
+      const body = document.getElementById('body');
+      body.innerHTML = '<div class="loading">Loading…</div>';
+      try {
+        const res = await SF.get(`/inventory?page=${state.page}&size=20`);
+        const lowIds = new Set((await SF.get('/inventory/low-stock')).map(i => i.id));
+        const rows = res.content.map(i => {
+          const low = lowIds.has(i.id) || i.availableQty <= 0;
+          return `<tr style="${low ? 'background:#fff7ed' : ''}">
+            <td><strong>${U.escapeHtml(i.sku)}</strong></td>
+            <td>${U.escapeHtml(i.productName)}</td>
+            <td>${U.escapeHtml(i.warehouseCode)}</td>
+            <td class="num">${i.physicalQty}</td>
+            <td class="num">${i.reservedQty}</td>
+            <td class="num"><strong style="color:${i.availableQty <= 0 ? 'var(--danger)' : 'inherit'}">${i.availableQty}</strong></td>
+            <td>${low ? U.badge('LOW') : ''}</td>
+            ${canEdit ? `<td><button class="btn btn-sm btn-secondary" onclick="adjustStock(${i.id}, ${i.physicalQty})">Adjust</button></td>` : ''}
+          </tr>`;
+        });
+        body.innerHTML = U.table(['SKU','Product','Warehouse','Physical','Reserved','Available',''], rows)
+          + `<div id="pager"></div>`;
+        const pg = document.getElementById('pager');
+        pg.innerHTML = U.pager(res, p => { state.page = p; load(); });
+        U.bindPager(pg, res, p => { state.page = p; load(); });
+      } catch (e) { body.innerHTML = `<div class="error-box">${U.escapeHtml(e.message)}</div>`; }
+    }
+
+    async function loadMovements() {
+      const body = document.getElementById('body');
+      body.innerHTML = '<div class="loading">Loading…</div>';
+      try {
+        const res = await SF.get(`/inventory/movements?page=${state.page}&size=25`);
+        const rows = res.content.map(m => `<tr>
+          <td>${U.fmtDate(m.createdAt)}</td>
+          <td>${U.escapeHtml(m.sku || m.productName || '')}</td>
+          <td>${U.escapeHtml(m.warehouseCode)}</td>
+          <td>${U.badge(m.type)}</td>
+          <td class="num">${m.quantity}</td>
+          <td>${U.escapeHtml(m.referenceType || '—')}${m.referenceId ? ' #' + m.referenceId : ''}</td>
+          <td class="muted">${U.escapeHtml(m.note || '')}</td>
+          <td class="muted">${U.escapeHtml(m.createdBy || 'system')}</td>
+        </tr>`);
+        body.innerHTML = U.table(['Date','Product','Warehouse','Type','Qty','Reference','Note','By'], rows)
+          + `<div id="pager"></div>`;
+        const pg = document.getElementById('pager');
+        pg.innerHTML = U.pager(res, p => { state.page = p; load(); });
+        U.bindPager(pg, res, p => { state.page = p; load(); });
+      } catch (e) { body.innerHTML = `<div class="error-box">${U.escapeHtml(e.message)}</div>`; }
+    }
+
+    function load() {
+      c.innerHTML = shell();
+      document.getElementById('tab-stock').onclick = () => { state.tab='stock'; state.page=0; load(); };
+      document.getElementById('tab-mov').onclick = () => { state.tab='movements'; state.page=0; load(); };
+      const ba = document.getElementById('btn-adjust');
+      if (ba) ba.onclick = adjustModal;
+      const bt = document.getElementById('btn-transfer');
+      if (bt) bt.onclick = transferModal;
+      state.tab === 'stock' ? loadStock() : loadMovements();
+    }
+
+    function adjustModal() {
+      const m = U.modal('Stock Adjustment', `
+        <p class="muted mb">Select an inventory row, then set the new physical quantity. A signed
+        ADJUSTMENT movement is recorded automatically.</p>
+        <div class="form-grid">
+          ${U.field('Inventory row *', '<select name="invId" required><option value="">Loading…</option></select>')}
+          ${U.field('New physical qty *', U.input('newQty', '', 'type="number" min="0" required'))}
+          ${U.field('Note', U.input('note', '', 'maxlength="300"'), true)}
+        </div>`, async (overlay) => {
+        const fd = new FormData(overlay.querySelector('.modal-body'));
+        await SF.post('/inventory/' + fd.get('invId') + '/adjust', {
+          newPhysicalQty: parseInt(fd.get('newQty'), 10), note: fd.get('note') || null
+        });
+        m.close(); U.toast('Stock adjusted', 'success'); load();
+      });
+      // populate inventory options
+      SF.get('/inventory?size=100').then(res => {
+        const sel = m.el.querySelector('select[name="invId"]');
+        sel.innerHTML = res.content.map(i =>
+          `<option value="${i.id}">${U.escapeHtml(i.sku)} @ ${U.escapeHtml(i.warehouseCode)} (avail ${i.availableQty})</option>`).join('');
+      });
+    }
+
+    function transferModal() {
+      const m = U.modal('Transfer Stock', `
+        <div class="form-grid">
+          ${U.field('Inventory row *', '<select name="invId" required><option value="">Loading…</option></select>')}
+          ${U.field('To warehouse *', U.select('toWarehouseId', warehouses.map(w=>[w.id, w.code + ' — ' + w.name]), ''))}
+          ${U.field('Quantity *', U.input('qty', '', 'type="number" min="1" required'))}
+          ${U.field('Note', U.input('note', '', 'maxlength="300"'), true)}
+        </div>`, async (overlay) => {
+        const fd = new FormData(overlay.querySelector('.modal-body'));
+        await SF.post('/inventory/' + fd.get('invId') + '/transfer', {
+          toWarehouseId: parseInt(fd.get('toWarehouseId'), 10),
+          quantity: parseInt(fd.get('qty'), 10), note: fd.get('note') || null
+        });
+        m.close(); U.toast('Transfer completed', 'success'); load();
+      });
+      SF.get('/inventory?size=100').then(res => {
+        const sel = m.el.querySelector('select[name="invId"]');
+        sel.innerHTML = res.content.map(i =>
+          `<option value="${i.id}">${U.escapeHtml(i.sku)} @ ${U.escapeHtml(i.warehouseCode)} (avail ${i.availableQty})</option>`).join('');
+      });
+    }
+
+    window.adjustStock = (id, current) => {
+      const m = U.modal('Adjust Stock', `
+        <div class="form-grid">
+          ${U.field('Inventory row', `<input value="#${id}" disabled>`)}
+          ${U.field('Current physical qty', `<input value="${current}" disabled>`)}
+          ${U.field('New physical qty *', U.input('newQty', current, 'type="number" min="0" required'))}
+          ${U.field('Note', U.input('note', '', 'maxlength="300"'))}
+        </div>`, async (overlay) => {
+        const fd = new FormData(overlay.querySelector('.modal-body'));
+        await SF.post('/inventory/' + id + '/adjust', {
+          newPhysicalQty: parseInt(fd.get('newQty'), 10), note: fd.get('note') || null
+        });
+        m.close(); U.toast('Stock adjusted', 'success'); load();
+      });
+    };
+
+    loadMeta().then(load);
+  </script>
+</body>
+</html>

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Audit Logs — StockFlow</title>
+  <link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+  <div id="app"></div>
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/app.js"></script>
+  <script>
+    const U = SFUI;
+    if (!U.requireAuth()) throw 0;
+    U.mountLayout('audit-logs');
+    const c = U.content();
+    const state = { page: 0, action: '', entityType: '', userId: '' };
+
+    async function load() {
+      const params = new URLSearchParams({ page: state.page, size: 25 });
+      if (state.action) params.set('action', state.action);
+      if (state.entityType) params.set('entityType', state.entityType);
+      if (state.userId) params.set('userId', state.userId);
+      try {
+        const res = await SF.get('/audit-logs?' + params);
+        const rows = res.content.map(a => `<tr>
+          <td class="muted">${U.fmtDate(a.createdAt)}</td>
+          <td>${U.escapeHtml(a.username)}</td>
+          <td>${U.badge(a.action)}</td>
+          <td>${U.escapeHtml(a.entityType)}${a.entityId ? ' #' + a.entityId : ''}</td>
+          <td>${U.escapeHtml(a.details)}</td>
+          <td class="muted">${U.escapeHtml(a.ipAddress || '')}</td>
+        </tr>`);
+        c.innerHTML = `
+          <div class="toolbar">
+            <input id="f-action" placeholder="Action contains…" value="${U.escapeHtml(state.action)}">
+            <input id="f-entity" placeholder="Entity type" value="${U.escapeHtml(state.entityType)}">
+            <input id="f-user" placeholder="User ID" type="number" value="${U.escapeHtml(state.userId)}" style="max-width:110px">
+            <button class="btn btn-primary" id="btn-search">Filter</button>
+          </div>
+          ${U.table(['Time','User','Action','Entity','Details','IP'], rows)}
+          <div id="pager"></div>`;
+        document.getElementById('btn-search').onclick = () => {
+          state.action = document.getElementById('f-action').value;
+          state.entityType = document.getElementById('f-entity').value;
+          state.userId = document.getElementById('f-user').value;
+          state.page = 0; load();
+        };
+        const pg = document.getElementById('pager');
+        pg.innerHTML = U.pager(res, p => { state.page = p; load(); });
+        U.bindPager(pg, res, p => { state.page = p; load(); });
+      } catch (e) { c.innerHTML = `<div class="error-box">${U.escapeHtml(e.message)}</div>`; }
+    }
+    load();
+  </script>
+</body>
+</html>

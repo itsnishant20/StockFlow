@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Payments — StockFlow</title>
+  <link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+  <div id="app"></div>
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/app.js"></script>
+  <script>
+    const U = SFUI;
+    if (!U.requireAuth()) throw 0;
+    U.mountLayout('payments');
+    const c = U.content();
+    const state = { page: 0, status: '', method: '', search: '' };
+    const canRefund = (SF.user().roles || []).some(r => ['ADMIN','MANAGER'].includes(r));
+    const STATUSES = ['PENDING','COMPLETED','FAILED','REFUNDED'];
+    const METHODS = ['CREDIT_CARD','BANK_TRANSFER','CASH','SIMULATED'];
+
+    async function load() {
+      const params = new URLSearchParams({ page: state.page, size: 20 });
+      if (state.status) params.set('status', state.status);
+      if (state.method) params.set('method', state.method);
+      if (state.search) params.set('search', state.search);
+      try {
+        const res = await SF.get('/payments?' + params);
+        const total = res.content.filter(p => p.status === 'COMPLETED')
+          .reduce((s, p) => s + Number(p.amount), 0);
+        const rows = res.content.map(p => `<tr>
+          <td><strong>${U.escapeHtml(p.paymentNumber)}</strong></td>
+          <td>${U.escapeHtml(p.orderNumber)}</td>
+          <td class="num">${U.fmtMoney(p.amount)}</td>
+          <td>${U.escapeHtml(p.method)}</td>
+          <td>${U.badge(p.status)}</td>
+          <td class="muted">${U.escapeHtml(p.transactionId || p.failureReason || '—')}</td>
+          <td class="muted">${U.fmtDate(p.paidAt || p.createdAt)}</td>
+          <td class="muted">${U.escapeHtml(p.processedBy || '—')}</td>
+          ${canRefund ? `<td>${p.status==='COMPLETED' ? `<button class="btn btn-sm btn-danger" onclick="refund(${p.id})">Refund</button>` : ''}</td>` : ''}
+        </tr>`);
+        c.innerHTML = `
+          <div class="grid grid-3 mb">
+            <div class="card stat-card"><div class="stat-icon">💳</div>
+              <div><div class="stat-value">${U.fmtMoney(total)}</div><div class="stat-label">Collected on this page</div></div></div>
+            <div class="card stat-card"><div class="stat-icon">🧾</div>
+              <div><div class="stat-value">${res.content.length}</div><div class="stat-label">Payments shown</div></div></div>
+          </div>
+          <div class="toolbar">
+            <input id="f-search" placeholder="Payment #…" value="${U.escapeHtml(state.search)}">
+            <select id="f-status"><option value="">All statuses</option>
+              ${STATUSES.map(s => `<option ${s===state.status?'selected':''}>${s}</option>`).join('')}</select>
+            <select id="f-method"><option value="">All methods</option>
+              ${METHODS.map(s => `<option ${s===state.method?'selected':''}>${s}</option>`).join('')}</select>
+            <button class="btn btn-primary" id="btn-search">Filter</button>
+          </div>
+          ${U.table(['Payment','Order','Amount','Method','Status','Reference','Date','By',canRefund?'':''], rows)}
+          <div id="pager"></div>`;
+        document.getElementById('btn-search').onclick = () => {
+          state.search = document.getElementById('f-search').value;
+          state.status = document.getElementById('f-status').value;
+          state.method = document.getElementById('f-method').value;
+          state.page = 0; load();
+        };
+        const pg = document.getElementById('pager');
+        pg.innerHTML = U.pager(res, p => { state.page = p; load(); });
+        U.bindPager(pg, res, p => { state.page = p; load(); });
+      } catch (e) { c.innerHTML = `<div class="error-box">${U.escapeHtml(e.message)}</div>`; }
+    }
+
+    window.refund = async (id) => {
+      if (await U.confirm('Refund this payment? The order will NOT be restocked automatically.')) {
+        try {
+          await SF.post('/payments/' + id + '/refund');
+          U.toast('Payment refunded', 'success'); load();
+        } catch (e) { U.toast(e.message, 'error'); }
+      }
+    };
+    load();
+  </script>
+</body>
+</html>

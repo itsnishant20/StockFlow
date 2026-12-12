@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reports — StockFlow</title>
+  <link rel="stylesheet" href="assets/css/app.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <div id="app"></div>
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/app.js"></script>
+  <script>
+    const U = SFUI;
+    if (!U.requireAuth()) throw 0;
+    U.mountLayout('reports');
+    const c = U.content();
+
+    async function load() {
+      try {
+        const d = await SF.get('/analytics/dashboard');
+        const top = d.topProducts;
+        c.innerHTML = `
+          <div class="grid grid-3 mb">
+            <div class="card"><h3>Revenue Summary</h3>
+              <div style="font-size:32px;font-weight:700">${U.fmtMoney(d.totalRevenue)}</div>
+              <p class="muted mt">Completed payments, all time</p></div>
+            <div class="card"><h3>Order Volume</h3>
+              <div style="font-size:32px;font-weight:700">${d.totalOrders}</div>
+              <p class="muted mt">${d.pendingOrders} pending · ${d.totalProducts} products · ${d.totalWarehouses} warehouses</p></div>
+            <div class="card"><h3>Inventory Health</h3>
+              <div style="font-size:32px;font-weight:700;${d.lowStockCount?'color:var(--danger)':'color:var(--success)'}">${d.lowStockCount}</div>
+              <p class="muted mt">products at/below reorder level</p></div>
+          </div>
+          <div class="grid grid-2 mb">
+            <div class="card"><h3>Top 5 Products by Units Sold</h3>
+              <div class="chart-box"><canvas id="top-chart"></canvas></div></div>
+            <div class="card"><h3>Warehouse Stock (units)</h3>
+              <div class="chart-box"><canvas id="wh-chart"></canvas></div></div>
+          </div>
+          <div class="grid grid-2">
+            <div class="card"><h3>Monthly Revenue</h3>
+              ${U.table(['Month','Revenue','Payments'],
+                [...d.monthlyRevenue].reverse().map(r =>
+                  `<tr><td>${U.escapeHtml(r.month)}</td><td class="num">${U.fmtMoney(r.revenue)}</td><td class="num">${r.orders}</td></tr>`))}
+            </div>
+            <div class="card"><h3>Low Stock Detail</h3>
+              ${d.lowStockItems.length === 0 ? '<div class="empty-state">No low-stock items</div>' :
+                U.table(['SKU','Product','Warehouse','Avail','Reorder'],
+                  d.lowStockItems.map(i => `<tr><td>${U.escapeHtml(i.sku)}</td><td>${U.escapeHtml(i.name)}</td>
+                    <td>${U.escapeHtml(i.warehouseCode)}</td>
+                    <td class="num" style="color:var(--danger);font-weight:700">${i.availableQty}</td>
+                    <td class="num">${i.reorderLevel}</td></tr>`))}
+            </div>
+          </div>`;
+
+        new Chart(document.getElementById('top-chart'), {
+          type: 'bar',
+          data: { labels: top.map(p=>p.name),
+            datasets: [{ label:'Units sold', data: top.map(p=>p.unitsSold),
+              backgroundColor:'#3b82f6', borderRadius:6 }]},
+          options: { maintainAspectRatio:false, indexAxis:'y', plugins:{legend:{display:false}} }
+        });
+        new Chart(document.getElementById('wh-chart'), {
+          type: 'bar',
+          data: { labels: d.warehouseStock.map(w=>w.warehouseCode),
+            datasets: [{ label:'Units', data: d.warehouseStock.map(w=>w.units),
+              backgroundColor:'#8b5cf6', borderRadius:6 }]},
+          options: { maintainAspectRatio:false, plugins:{legend:{display:false}} }
+        });
+      } catch (e) { c.innerHTML = `<div class="error-box">${U.escapeHtml(e.message)}</div>`; }
+    }
+    load();
+  </script>
+</body>
+</html>

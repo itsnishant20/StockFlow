@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dashboard — StockFlow</title>
+  <link rel="stylesheet" href="assets/css/app.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <div id="app"></div>
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/app.js"></script>
+  <script>
+    const U = SFUI;
+    if (!U.requireAuth()) throw 0;
+    U.mountLayout('dashboard');
+    const c = U.content();
+    c.innerHTML = '<div class="loading">Loading dashboard…</div>';
+
+    const ICONS = { currency: '💰', orders: '🧾', clock: '⏳', box: '📦', warehouse: '🏢', alert: '⚠️' };
+    let charts = [];
+
+    async function load() {
+      try {
+        const d = await SF.get('/analytics/dashboard');
+        c.innerHTML = `
+          <div class="grid grid-4 mb" id="stats"></div>
+          <div class="grid grid-3 mb">
+            <div class="card" style="grid-column: span 2">
+              <h3>Monthly Revenue (last 12 months)</h3>
+              <div class="chart-box"><canvas id="rev-chart"></canvas></div>
+            </div>
+            <div class="card">
+              <h3>Warehouse Stock Distribution</h3>
+              <div class="chart-box"><canvas id="wh-chart"></canvas></div>
+            </div>
+          </div>
+          <div class="grid grid-3">
+            <div class="card">
+              <h3>Top Selling Products</h3>
+              ${U.table(['Product','Units','Revenue'],
+                d.topProducts.map(p => `<tr><td>${U.escapeHtml(p.name)}</td><td class="num">${p.unitsSold}</td><td class="num">${U.fmtMoney(p.revenue)}</td></tr>`))}
+            </div>
+            <div class="card">
+              <h3>Recent Orders</h3>
+              ${U.table(['Order','Customer','Total','Status','Date'],
+                d.recentOrders.map(o => `<tr><td>${U.escapeHtml(o.orderNumber)}</td><td>${U.escapeHtml(o.customerName)}</td>
+                  <td class="num">${U.fmtMoney(o.total)}</td><td>${U.badge(o.status)}</td><td class="muted">${U.fmtDateOnly(o.orderDate)}</td></tr>`))}
+            </div>
+            <div class="card">
+              <h3>Low Stock Alerts</h3>
+              ${d.lowStockItems.length === 0 ? '<div class="empty-state">All stock levels healthy</div>' :
+                U.table(['SKU','Available','Reorder'],
+                  d.lowStockItems.slice(0,8).map(i => `<tr><td>${U.escapeHtml(i.sku)}</td>
+                    <td class="num"><strong style="color:var(--danger)">${i.availableQty}</strong></td>
+                    <td class="num muted">${i.reorderLevel}</td></tr>`))}
+            </div>
+          </div>`;
+
+        document.getElementById('stats').innerHTML = d.stats.map(s => `
+          <div class="card stat-card">
+            <div class="stat-icon">${ICONS[s.icon] || '📊'}</div>
+            <div><div class="stat-value">${s.icon === 'currency' ? U.fmtMoney(s.value) : s.value}</div>
+            <div class="stat-label">${U.escapeHtml(s.label)}</div></div>
+          </div>`).join('');
+
+        charts.forEach(ch => ch.destroy()); charts = [];
+        const months = d.monthlyRevenue.map(r => r.month);
+        charts.push(new Chart(document.getElementById('rev-chart'), {
+          type: 'line',
+          data: { labels: months, datasets: [{
+            label: 'Revenue', data: d.monthlyRevenue.map(r => r.revenue),
+            borderColor: '#3b82f6', backgroundColor: 'rgba(59,130,246,.12)',
+            fill: true, tension: .3, pointRadius: 3 }]},
+          options: { maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: { y: { beginAtZero: true } } }
+        }));
+        charts.push(new Chart(document.getElementById('wh-chart'), {
+          type: 'doughnut',
+          data: { labels: d.warehouseStock.map(w => w.warehouseCode),
+            datasets: [{ data: d.warehouseStock.map(w => w.units),
+              backgroundColor: ['#3b82f6','#8b5cf6','#10b981','#f59e0b','#ef4444'] }]},
+          options: { maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } } }
+        }));
+      } catch (e) {
+        c.innerHTML = `<div class="error-box">${U.escapeHtml(e.message)}</div>`;
+      }
+    }
+    load();
+  </script>
+</body>
+</html>

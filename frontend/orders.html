@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sales Orders — StockFlow</title>
+  <link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+  <div id="app"></div>
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/app.js"></script>
+  <script>
+    const U = SFUI;
+    if (!U.requireAuth()) throw 0;
+    U.mountLayout('orders');
+    const c = U.content();
+    const state = { page: 0, status: '', search: '', customerId: '' };
+    const canEdit = (SF.user().roles || []).length > 0;
+    let customers = [], warehouses = [], products = [];
+
+    const STATUSES = ['PENDING','CONFIRMED','PROCESSING','SHIPPED','DELIVERED','CANCELLED'];
+    const NEXT = { PENDING:['CONFIRMED','CANCELLED'], CONFIRMED:['PROCESSING','CANCELLED'],
+                   PROCESSING:['SHIPPED','CANCELLED'], SHIPPED:['DELIVERED'], DELIVERED:[], CANCELLED:[] };
+
+    async function loadMeta() {
+      [customers, warehouses] = await Promise.all([
+        SF.get('/customers?size=100'), SF.get('/warehouses')]);
+      customers = customers.content; warehouses = warehouses.filter(w => w.active);
+      products = (await SF.get('/products?size=200&activeOnly=true')).content;
+    }
+
+    async function load() {
+      const params = new URLSearchParams({ page: state.page, size: 15 });
+      if (state.status) params.set('status', state.status);
+      if (state.search) params.set('search', state.search);
+      if (state.customerId) params.set('customerId', state.customerId);
+      try {
+        const res = await SF.get('/orders?' + params);
+        const rows = res.content.map(o => `<tr>
+          <td><a href="#" onclick="viewOrder(${o.id});return false"><strong>${U.escapeHtml(o.orderNumber)}</strong></a></td>
+          <td>${U.escapeHtml(o.customerName)}</td>
+          <td>${U.escapeHtml(o.warehouseCode)}</td>
+          <td class="num">${U.fmtMoney(o.total)}</td>
+          <td>${U.badge(o.status)}</td>
+          <td class="muted">${U.fmtDateOnly(o.orderDate)}</td>
+        </tr>`);
+        c.innerHTML = `
+          <div class="toolbar">
+            <input id="f-search" placeholder="Order #…" value="${U.escapeHtml(state.search)}">
+            <select id="f-status"><option value="">All statuses</option>
+              ${STATUSES.map(s => `<option ${s===state.status?'selected':''}>${s}</option>`).join('')}</select>
+            <select id="f-customer"><option value="">All customers</option>
+              ${customers.map(x => `<option value="${x.id}" ${String(x.id)===state.customerId?'selected':''}>${U.escapeHtml(x.name)}</option>`).join('')}</select>
+            <button class="btn btn-primary" id="btn-search">Filter</button>
+            ${canEdit ? '<span class="spacer"></span><button class="btn btn-secondary" id="btn-new">+ New Order</button>' : ''}
+          </div>
+          ${U.table(['Order','Customer','Warehouse','Total','Status','Date'], rows)}
+          <div id="pager"></div>`;
+        document.getElementById('btn-search').onclick = () => {
+          state.search = document.getElementById('f-search').value;
+          state.status = document.getElementById('f-status').value;
+          state.customerId = document.getElementById('f-customer').value;
+          state.page = 0; load();
+        };
+        document.getElementById('f-search').onkeydown = e => { if (e.key==='Enter') document.getElementById('btn-search').click(); };
+        const pg = document.getElementById('pager');
+        pg.innerHTML = U.pager(res, p => { state.page = p; load(); });
+        U.bindPager(pg, res, p => { state.page = p; load(); });
+        const bn = document.getElementById('btn-new');
+        if (bn) bn.onclick = orderForm;
+      } catch (e) { c.innerHTML = `<div class="error-box">${U.escapeHtml(e.message)}</div>`; }
+    }
+
+    function orderForm() {
+      const m = U.modal('New Sales Order', `
+        <div class="form-grid">
+          ${U.field('Customer *', U.select('customerId', customers.map(x=>[x.id,x.name]), ''))}
+          ${U.field('Warehouse *', U.select('warehouseId', warehouses.map(x=>[x.id,x.code+' — '+x.name]), ''))}
+          ${U.field('Tax rate %', U.input('taxRate', '0', 'type="number" step="0.01" min="0"'))}
+          ${U.field('Shipping address', U.input('shippingAddress', '', 'maxlength="300"'))}
+        </div>
+        <h4 class="mt mb">Items</h4>
+        <div id="items"></div>
+        <button class="btn btn-sm btn-secondary" id="add-item" type="button">+ Add item</button>
+        <div class="mt" id="order-total" style="font-weight:700"></div>
+        ${U.field('Notes', U.textarea('notes','',2), true)}
+      `, async (overlay) => {
+        const fd = new FormData(overlay.querySelector('.modal-body'));
+        const items = [...overlay.querySelectorAll('#items .item-row')].map(r => ({
+          productId: parseInt(r.querySelector('.p-id').value, 10),
+          quantity: parseInt(r.querySelector('.p-qty').value, 10)
+        })).filter(i => i.productId && i.quantity > 0);
+        if (!items.length) throw new Error('Add at least one item');
+        const body = {
+          customerId: parseInt(fd.get('customerId'),10),
+          warehouseId: parseInt(fd.get('warehouseId'),10),
+          taxRate: parseFloat(fd.get('taxRate')||'0'),
+          shippingAddress: fd.get('shippingAddress')||null,
+          notes: fd.get('notes')||null,
+          items
+        };
+        const created = await SF.post('/orders', body);
+        m.close(); U.toast('Order ' + created.orderNumber + ' created', 'success'); load();
+      });
+
+      const itemsDiv = m.el.querySelector('#items');
+      const prodOpts = products.map(p => `<option value="${p.id}">${U.escapeHtml(p.sku)} — ${U.escapeHtml(p.name)} (${U.fmtMoney(p.unitPrice)})</option>`).join('');
+      function addRow() {
+        const row = document.createElement('div');
+        row.className = 'item-row flex mb';
+        row.innerHTML = `<select class="p-id" style="flex:2">${prodOpts}</select>
+          <input class="p-qty" type="number" min="1" value="1" style="width:80px">
+          <button class="btn btn-sm btn-danger" type="button">✕</button>`;
+        row.querySelector('button').onclick = () => { row.remove(); updateTotal(); };
+        itemsDiv.appendChild(row);
+        row.querySelectorAll('select,input').forEach(el => el.onchange = updateTotal);
+        updateTotal();
+      }
+      function updateTotal() {
+        let total = 0;
+        itemsDiv.querySelectorAll('.item-row').forEach(r => {
+          const p = products.find(x => x.id == r.querySelector('.p-id').value);
+          const q = parseInt(r.querySelector('.p-qty').value||'0',10);
+          if (p && q>0) total += p.unitPrice * q;
+        });
+        m.el.querySelector('#order-total').textContent = 'Estimated subtotal: ' + U.fmtMoney(total);
+      }
+      m.el.querySelector('#add-item').onclick = addRow;
+      addRow();
+    }
+
+    window.viewOrder = async (id) => {
+      try {
+        const o = await SF.get('/orders/' + id);
+        const pays = (o.payments||[]).map(p => `<tr><td>${U.escapeHtml(p.paymentNumber)}</td>
+          <td class="num">${U.fmtMoney(p.amount)}</td><td>${U.escapeHtml(p.method)}</td>
+          <td>${U.badge(p.status)}</td><td class="muted">${p.transactionId||''}</td></tr>`);
+        const actions = (NEXT[o.status]||[]).map(s =>
+          `<button class="btn btn-sm ${s==='CANCELLED'?'btn-danger':'btn-primary'}" data-tr="${s}">${s}</button>`).join(' ');
+        const payBtn = ['PENDING','CONFIRMED','PROCESSING'].includes(o.status) && !(o.payments||[]).some(p=>p.status==='COMPLETED')
+          ? '<button class="btn btn-sm btn-secondary" id="btn-pay">Take Payment</button>' : '';
+        const refundBtns = (o.payments||[]).filter(p=>p.status==='COMPLETED')
+          .map(p=>`<button class="btn btn-sm btn-danger" data-refund="${p.id}">Refund ${U.escapeHtml(p.paymentNumber)}</button>`).join(' ');
+
+        const m = U.modal('Order ' + o.orderNumber, `
+          <div class="flex mb" style="gap:24px">
+            <div><div class="muted">Customer</div><strong>${U.escapeHtml(o.customerName)}</strong></div>
+            <div><div class="muted">Warehouse</div><strong>${U.escapeHtml(o.warehouseCode)}</strong></div>
+            <div><div class="muted">Status</div>${U.badge(o.status)}</div>
+            <div><div class="muted">Date</div>${U.fmtDate(o.orderDate)}</div>
+          </div>
+          ${U.table(['Product','Qty','Unit Price','Line Total'],
+            o.items.map(i => `<tr><td>${U.escapeHtml(i.productName)}</td><td class="num">${i.quantity}</td>
+              <td class="num">${U.fmtMoney(i.unitPrice)}</td><td class="num">${U.fmtMoney(i.lineTotal)}</td></tr>`))}
+          <div class="mt" style="text-align:right">
+            <div>Subtotal: ${U.fmtMoney(o.subtotal)}</div>
+            <div>Tax: ${U.fmtMoney(o.tax)}</div>
+            <div style="font-size:18px;font-weight:700">Total: ${U.fmtMoney(o.total)}</div>
+          </div>
+          ${o.shippingAddress ? `<p class="muted mt">Ship to: ${U.escapeHtml(o.shippingAddress)}</p>` : ''}
+          ${o.notes ? `<p class="muted">${U.escapeHtml(o.notes)}</p>` : ''}
+          <h4 class="mt mb">Payments</h4>
+          ${pays.length ? U.table(['Payment','Amount','Method','Status','Txn'], pays) : '<p class="muted">No payments yet</p>'}
+          <div class="modal-foot" style="border:none;padding:16px 0 0">
+            <span class="spacer"></span>${refundBtns}${payBtn}${actions}
+          </div>`);
+
+        m.el.querySelectorAll('[data-tr]').forEach(b => b.onclick = async () => {
+          try {
+            await SF.post(`/orders/${o.id}/transition?status=${b.dataset.tr}`);
+            m.close(); U.toast('Order updated', 'success'); load();
+          } catch (e) { U.toast(e.message, 'error'); }
+        });
+        const bp = m.el.querySelector('#btn-pay');
+        if (bp) bp.onclick = async () => {
+          const pm = U.modal('Take Payment — ' + U.fmtMoney(o.total), `
+            <div class="form-grid">
+              ${U.field('Method', U.select('method', [['SIMULATED','Simulated'],['CREDIT_CARD','Credit Card'],['BANK_TRANSFER','Bank Transfer'],['CASH','Cash']], 'SIMULATED'))}
+              ${U.field('Amount', U.input('amount', o.total, 'type="number" step="0.01" readonly'))}
+            </div>
+            <p class="hint">Payment is processed through the built-in SIMULATED gateway — no real money moves.</p>`,
+            async (overlay) => {
+              const fd = new FormData(overlay.querySelector('.modal-body'));
+              await SF.post('/payments', {
+                salesOrderId: o.id, amount: parseFloat(fd.get('amount')),
+                method: fd.get('method') });
+              pm.close(); U.toast('Payment processed', 'success'); m.close(); load();
+            });
+        };
+        m.el.querySelectorAll('[data-refund]').forEach(b => b.onclick = async () => {
+          if (await U.confirm('Refund this payment?')) {
+            await SF.post('/payments/' + b.dataset.refund + '/refund');
+            U.toast('Refunded', 'success'); m.close(); load();
+          }
+        });
+      } catch (e) { U.toast(e.message, 'error'); }
+    };
+
+    loadMeta().then(load);
+  </script>
+</body>
+</html>

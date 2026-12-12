@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Warehouses — StockFlow</title>
+  <link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+  <div id="app"></div>
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/app.js"></script>
+  <script>
+    const U = SFUI;
+    if (!U.requireAuth()) throw 0;
+    U.mountLayout('warehouses');
+    const c = U.content();
+    const canEdit = (SF.user().roles || []).some(r => ['ADMIN','MANAGER'].includes(r));
+
+    async function load() {
+      try {
+        const list = await SF.get('/warehouses');
+        const rows = list.map(w => `<tr>
+          <td><strong>${U.escapeHtml(w.code)}</strong></td>
+          <td>${U.escapeHtml(w.name)}</td>
+          <td>${U.escapeHtml(w.city || '—')}</td>
+          <td>${U.escapeHtml(w.managerName || '—')}</td>
+          <td>${U.escapeHtml(w.address || '—')}</td>
+          <td>${w.active ? U.badge('ACTIVE') : U.badge('INACTIVE')}</td>
+          ${canEdit ? `<td class="flex">
+            <button class="btn btn-sm btn-secondary" onclick="editWh(${w.id})">Edit</button>
+            <button class="btn btn-sm btn-danger" onclick="delWh(${w.id})">Delete</button>
+          </td>` : ''}
+        </tr>`);
+        c.innerHTML = `
+          <div class="card">
+            <div class="toolbar">
+              <h3 style="margin:0">Warehouses</h3>
+              ${canEdit ? '<span class="spacer"></span><button class="btn btn-primary" id="btn-new">+ New Warehouse</button>' : ''}
+            </div>
+            ${U.table(['Code','Name','City','Manager','Address','Status',canEdit?'Actions':''], rows)}
+          </div>`;
+        const bn = document.getElementById('btn-new');
+        if (bn) bn.onclick = () => whForm(null);
+      } catch (e) { c.innerHTML = `<div class="error-box">${U.escapeHtml(e.message)}</div>`; }
+    }
+
+    function whForm(w) {
+      const f = w || { code:'', name:'', address:'', city:'', managerName:'', active:true };
+      const m = U.modal(w ? 'Edit Warehouse' : 'New Warehouse', `
+        <div class="form-grid">
+          ${U.field('Code *', U.input('code', f.code, 'required maxlength="30"'))}
+          ${U.field('Name *', U.input('name', f.name, 'required maxlength="150"'))}
+          ${U.field('City', U.input('city', f.city, 'maxlength="100"'))}
+          ${U.field('Manager', U.input('managerName', f.managerName, 'maxlength="120"'))}
+          ${U.field('Status', U.select('active', [['true','Active'],['false','Inactive']], String(f.active)))}
+          ${U.field('Address', U.input('address', f.address, 'maxlength="300"'), true)}
+        </div>`, async (overlay) => {
+        const fd = new FormData(overlay.querySelector('.modal-body'));
+        const body = {
+          code: fd.get('code'), name: fd.get('name'), city: fd.get('city') || null,
+          managerName: fd.get('managerName') || null, address: fd.get('address') || null,
+          active: fd.get('active') === 'true'
+        };
+        if (w) await SF.put('/warehouses/' + w.id, body); else await SF.post('/warehouses', body);
+        m.close(); U.toast('Saved', 'success'); load();
+      });
+    }
+
+    window.editWh = async (id) => whForm((await SF.get('/warehouses')).find(x => x.id === id));
+    window.delWh = async (id) => {
+      if (await U.confirm('Deactivate this warehouse?')) {
+        await SF.del('/warehouses/' + id); U.toast('Deactivated', 'success'); load();
+      }
+    };
+    load();
+  </script>
+</body>
+</html>
