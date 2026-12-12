@@ -37,7 +37,7 @@ StockFlow/
 ## Prerequisites
 
 - **JDK 21**
-- **Maven 3.9+**
+- **Maven 3.9+** — or just use the included wrapper: `backend\mvnw.cmd` (Windows) / `backend/mvnw` (Linux/Mac)
 - **MySQL 8** running locally
 
 ## 1 · Database setup
@@ -57,9 +57,10 @@ mysql -u root -p < database/sample_data.sql
 
 ```bash
 cd backend
-# configure env (or export variables) — see .env.example
-# required: DB_URL, DB_USERNAME, DB_PASSWORD, JWT_SECRET
-mvn spring-boot:run
+# set env vars first (PowerShell):
+#   $env:DB_URL="jdbc:mysql://localhost:3306/stockflow_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
+#   $env:DB_USERNAME="root"; $env:DB_PASSWORD="your_password"; $env:JWT_SECRET="change-me"
+mvnw.cmd spring-boot:run   # Windows (or: mvn spring-boot:run if Maven is on PATH)
 ```
 
 The app listens on `http://localhost:8080`. On first boot it seeds roles and (if `users` is empty) an admin account — password from `ADMIN_INITIAL_PASSWORD` (default random; the `sample_data.sql` script provides `admin / StockFlow@123`).
